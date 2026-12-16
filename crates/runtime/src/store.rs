@@ -190,11 +190,13 @@ pub fn front_account(files: &Path) -> Option<String> {
       })
       .max()
       .map(|(_, id)| id);
-   let main = dirs
-      .iter()
-      .flatten()
-      .flat_map(|dir| ["roaming_prefs.json", "device_prefs.json"].map(|name| dir.join(name)))
-      .find_map(|path| serde_json::from_slice::<Prefs>(&fs::read(path).ok()?).ok()?.main_account);
+   // An id, never a path.
+   let valid = |id: &String| !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit());
+   let main = ["roaming_prefs.json", "device_prefs.json"]
+      .into_iter()
+      .flat_map(|name| dirs.iter().flatten().map(move |dir| dir.join(name)))
+      .find_map(|path| serde_json::from_slice::<Prefs>(&fs::read(path).ok()?).ok()?.main_account)
+      .filter(valid);
    let signed_in = |id: &String| {
       dirs.iter().flatten().any(|dir| {
          fs::read(dir.join("accounts.json"))
@@ -203,13 +205,7 @@ pub fn front_account(files: &Path) -> Option<String> {
             .is_some_and(|accounts| accounts.iter().any(|account| &account.id == id))
       })
    };
-   // An id, never a path.
-   main
-      .clone()
-      .filter(signed_in)
-      .or(session)
-      .or(main)
-      .filter(|id| !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit()))
+   main.clone().filter(signed_in).or(session).or(main).filter(valid)
 }
 
 /// The JSON in row `key` of Phoenix's `meta` table, like `me` or `selected`.
@@ -427,6 +423,14 @@ mod tests {
       assert_eq!(database(&files).unwrap(), front);
       fs::write(files.join("accounts.json"), r#"[{"id":"1"},{"id":"3"}]"#).unwrap();
       assert_eq!(database(&files).unwrap(), switched);
+      // A listed preference that is no id never pushes the session aside.
+      fs::write(
+         files.join("roaming_prefs.json"),
+         r#"{"desktop.main_account":"../2"}"#,
+      )
+      .unwrap();
+      fs::write(files.join("accounts.json"), r#"[{"id":"1"},{"id":"../2"}]"#).unwrap();
+      assert_eq!(database(&files).unwrap(), front);
       fs::remove_dir_all(&files).unwrap();
    }
 }
