@@ -134,13 +134,15 @@ pub fn database(files: &Path) -> Result<PathBuf, StoreError> {
       .ok_or(StoreError::Missing { dir })
 }
 
-/// The account Desktop runs, `session.json`'s user.
+/// The account Desktop runs.
 ///
-/// Desktop starts with it and its switcher rewrites it. `desktop.main_account`
-/// in `device_prefs.json` is read only without one, since Desktop leaves it
-/// naming an account it no longer runs, such as one whose token is gone.
-/// Desktop on Windows moves `session.json` into `%APPDATA%\DiscordPhoenix`
-/// and keeps it in the data root on a run that can't, so the newer copy wins.
+/// `desktop.main_account` follows the switcher: 2.0.101321 on Windows keeps it
+/// in `%APPDATA%\DiscordPhoenix\roaming_prefs.json` and leaves `session.json`
+/// naming the account it started with. It counts only while `accounts.json`
+/// lists it as signed in, since Desktop leaves it naming an account it no
+/// longer runs, such as one whose token is gone. Otherwise `session.json`'s
+/// user, which Desktop on Windows moves into `%APPDATA%\DiscordPhoenix` and
+/// keeps in the data root on a run that can't, so the newer copy wins.
 #[must_use]
 pub fn front_account(files: &Path) -> Option<String> {
    #[derive(serde::Deserialize)]
@@ -154,16 +156,29 @@ pub fn front_account(files: &Path) -> Option<String> {
       main_account: Option<String>,
    }
 
-   let roaming = env::var_os("LIBDISCORD_ROAMING_DIR")
+   #[derive(serde::Deserialize)]
+   struct Account {
+      id: String,
+   }
+
+   let explicit = env::var_os("LIBDISCORD_ROAMING_DIR")
       .filter(|dir| !dir.is_empty())
-      .map(PathBuf::from)
-      .or_else(|| {
-         cfg!(windows)
-            .then(|| env::var_os("APPDATA"))
-            .flatten()
-            .filter(|dir| !dir.is_empty())
-            .map(|dir| PathBuf::from(dir).join("DiscordPhoenix"))
-      });
+      .map(PathBuf::from);
+   let roaming = explicit.clone().or_else(|| {
+      cfg!(windows)
+         .then(|| env::var_os("APPDATA"))
+         .flatten()
+         .filter(|dir| !dir.is_empty())
+         .map(|dir| PathBuf::from(dir).join("DiscordPhoenix"))
+   });
+   // The default roaming folder is shared with Discord's own Stable, PTB and
+   // Canary installs, so its prefs and accounts count only for the
+   // `%LOCALAPPDATA%\DiscordPhoenix` install it belongs to.
+   let own = explicit.is_some()
+      || env::var_os("LOCALAPPDATA")
+         .filter(|dir| !dir.is_empty())
+         .is_some_and(|dir| files == PathBuf::from(dir).join("DiscordPhoenix"));
+   let dirs = [Some(files.to_path_buf()), roaming.clone().filter(|_| own)];
    let session = [Some(files.to_path_buf()), roaming]
       .into_iter()
       .flatten()
@@ -175,15 +190,25 @@ pub fn front_account(files: &Path) -> Option<String> {
       })
       .max()
       .map(|(_, id)| id);
-   let main = || {
-      fs::read(files.join("device_prefs.json"))
-         .ok()
-         .and_then(|bytes| serde_json::from_slice::<Prefs>(&bytes).ok())
-         .and_then(|prefs| prefs.main_account)
+   let main = dirs
+      .iter()
+      .flatten()
+      .flat_map(|dir| ["roaming_prefs.json", "device_prefs.json"].map(|name| dir.join(name)))
+      .find_map(|path| serde_json::from_slice::<Prefs>(&fs::read(path).ok()?).ok()?.main_account);
+   let signed_in = |id: &String| {
+      dirs.iter().flatten().any(|dir| {
+         fs::read(dir.join("accounts.json"))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Vec<Account>>(&bytes).ok())
+            .is_some_and(|accounts| accounts.iter().any(|account| &account.id == id))
+      })
    };
    // An id, never a path.
-   session
-      .or_else(main)
+   main
+      .clone()
+      .filter(signed_in)
+      .or(session)
+      .or(main)
       .filter(|id| !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit()))
 }
 
@@ -371,7 +396,7 @@ mod tests {
       };
       let front = cache("1", 60);
       let newest = cache("2", 0);
-      cache("3", 120);
+      let switched = cache("3", 120);
       assert_eq!(database(&files).unwrap(), newest);
       let prefs = |main: &str| {
          fs::write(
@@ -393,6 +418,15 @@ mod tests {
       )
       .unwrap();
       assert_eq!(database(&files).unwrap(), front);
+      // The switcher moves `desktop.main_account` and leaves `session.json`.
+      fs::write(
+         files.join("roaming_prefs.json"),
+         r#"{"desktop.main_account":"3"}"#,
+      )
+      .unwrap();
+      assert_eq!(database(&files).unwrap(), front);
+      fs::write(files.join("accounts.json"), r#"[{"id":"1"},{"id":"3"}]"#).unwrap();
+      assert_eq!(database(&files).unwrap(), switched);
       fs::remove_dir_all(&files).unwrap();
    }
 }
