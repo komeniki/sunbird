@@ -195,8 +195,12 @@ pub fn front_account(files: &Path) -> Option<String> {
    let main = ["roaming_prefs.json", "device_prefs.json"]
       .into_iter()
       .flat_map(|name| dirs.iter().flatten().map(move |dir| dir.join(name)))
-      .find_map(|path| serde_json::from_slice::<Prefs>(&fs::read(path).ok()?).ok()?.main_account)
-      .filter(valid);
+      .find_map(|path| {
+         serde_json::from_slice::<Prefs>(&fs::read(path).ok()?)
+            .ok()?
+            .main_account
+            .filter(valid)
+      });
    let signed_in = |id: &String| {
       dirs.iter().flatten().any(|dir| {
          fs::read(dir.join("accounts.json"))
@@ -431,6 +435,10 @@ mod tests {
       .unwrap();
       fs::write(files.join("accounts.json"), r#"[{"id":"1"},{"id":"../2"}]"#).unwrap();
       assert_eq!(database(&files).unwrap(), front);
+      // ...nor stops the search before `device_prefs.json`'s valid one.
+      fs::write(files.join("roaming_prefs.json"), r#"{"desktop.main_account":""}"#).unwrap();
+      fs::write(files.join("accounts.json"), r#"[{"id":"1"},{"id":"3"}]"#).unwrap();
+      assert_eq!(database(&files).unwrap(), switched);
       fs::remove_dir_all(&files).unwrap();
    }
 }
