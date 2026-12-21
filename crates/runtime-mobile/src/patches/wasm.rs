@@ -196,7 +196,8 @@ const fn decorated(decoration: Decoration) -> Option<Target> {
       | Decoration::MessageEdits
       | Decoration::MessageRow
       | Decoration::MessageMedia
-      | Decoration::MessageToolbar => None,
+      | Decoration::MessageToolbar
+      | Decoration::ComposerCount => None,
    }
 }
 
