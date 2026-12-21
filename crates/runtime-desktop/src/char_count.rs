@@ -48,9 +48,18 @@ thread_local! {
    static LAST: RefCell<Option<(u64, String)>> = const { RefCell::new(None) };
 }
 
-/// The last id drawn and its text. A plugin that would draw something else
-/// for the same id asks for a redraw, which clears it.
-static DRAWN: Mutex<Option<(u64, Option<String>)>> = Mutex::new(None);
+struct Drawn {
+   generation: u64,
+   entry:      Option<(u64, Option<String>)>,
+}
+
+/// Invalidation generation and the last id drawn with its text. A plugin that
+/// would draw something else for the same id asks for a redraw, which bumps
+/// the generation and clears the cached text.
+static DRAWN: Mutex<Drawn> = Mutex::new(Drawn {
+   generation: 0,
+   entry:      None,
+});
 
 static DIGITS: OnceLock<DigitsFn> = OnceLock::new();
 /// Byte offsets of the characters left, the limit and the length in a count.
@@ -99,23 +108,33 @@ pub fn install(image: &Image<'static>, ix: &crate::located::LazyIndex<'_>) {
 
 /// Forgets what was drawn, after a decorator came, went or asked to redraw.
 pub fn redecorate() {
-   *DRAWN.lock().unwrap_or_else(PoisonError::into_inner) = None;
+   let mut drawn = DRAWN.lock().unwrap_or_else(PoisonError::into_inner);
+   drawn.generation = drawn.generation.wrapping_add(1);
+   drawn.entry = None;
+   drop(drawn);
    crate::accessories::invalidate_discord_windows();
 }
 
 /// What the decorators draw for `id`, asked once per id. A plugin busy with
 /// something else is asked again on the next draw.
 fn text_for(id: u64) -> Option<String> {
-   let mut drawn = DRAWN.lock().unwrap_or_else(PoisonError::into_inner);
-   if let Some((at, text)) = drawn.as_ref()
-      && *at == id
-   {
-      return text.clone();
-   }
+   let generation = {
+      let drawn = DRAWN.lock().unwrap_or_else(PoisonError::into_inner);
+      if let Some((at, text)) = drawn.entry.as_ref()
+         && *at == id
+      {
+         return text.clone();
+      }
+      drawn.generation
+   };
    let text = phoenix_runtime::wasm_try_decorate(Decoration::ComposerCount, id)?
       .first()
-      .map(phoenix_runtime::Rendered::text);
-   *drawn = Some((id, text.clone()));
+      .and_then(|rendered| rendered.pieces.first())
+      .map(|piece| piece.text.clone());
+   let mut drawn = DRAWN.lock().unwrap_or_else(PoisonError::into_inner);
+   if drawn.generation == generation {
+      drawn.entry = Some((id, text.clone()));
+   }
    text
 }
 
@@ -127,7 +146,7 @@ unsafe extern "C" fn state_detour(
 ) -> *mut u64 {
    // SAFETY: forwards to the original state with its arguments.
    let mut ret = unsafe { STATE.wait()(out, ptr, len, limit) };
-   if !phoenix_runtime::wasm_decorates(Decoration::ComposerCount) {
+   if DIGITS.get().is_none() || !phoenix_runtime::wasm_decorates(Decoration::ComposerCount) {
       LAST.set(None);
       return ret;
    }
