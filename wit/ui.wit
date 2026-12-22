@@ -331,7 +331,8 @@ interface ui {
    }
 
    /// An icon a decoration draws, its shape filled with `color`. Phones draw no SVG and show
-   /// `uri` (PNG, WebP or `data:`) as it is.
+   /// `uri` (PNG, WebP or `data:`) as it is. So does Desktop at `message-reactions`,
+   /// where only a `uri` on Discord's CDN is drawn.
    record glyph {
       art: glyph-art,
       color: option<argb>,

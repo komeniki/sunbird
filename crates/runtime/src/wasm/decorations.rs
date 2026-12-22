@@ -41,7 +41,7 @@ struct Registration {
 static REGISTRATIONS: Mutex<Vec<Registration>> = Mutex::new(Vec::new());
 /// Registrations per [`Decoration`], read on Discord's render paths without
 /// the lock.
-static COUNTS: [AtomicUsize; 16] = [const { AtomicUsize::new(0) }; 16];
+static COUNTS: [AtomicUsize; 17] = [const { AtomicUsize::new(0) }; 17];
 
 const fn slot(decoration: Decoration) -> usize {
    match decoration {
@@ -61,6 +61,7 @@ const fn slot(decoration: Decoration) -> usize {
       Decoration::MessageMedia => 13,
       Decoration::MessageMark => 14,
       Decoration::ComposerCount => 15,
+      Decoration::MessageReactions => 16,
    }
 }
 
@@ -84,6 +85,7 @@ pub fn named(name: &str) -> Option<Decoration> {
       "message-toolbar" => Decoration::MessageToolbar,
       "message-media" => Decoration::MessageMedia,
       "composer-count" => Decoration::ComposerCount,
+      "message-reactions" => Decoration::MessageReactions,
       _ => return None,
    })
 }
@@ -229,9 +231,11 @@ fn render_one_with(decorator: u64, id: u64, wait: bool) -> Result<Option<Rendere
       return Ok(None);
    };
    let call = async |accessor: &wasmtime::component::Accessor<crate::wasm::Guest>,
-                     exports: &crate::wasm::Exports| match exports.ui.as_ref() {
-      Some(handler) => handler.call_render(accessor, tag, id).await,
-      None => Ok(None),
+                     exports: &crate::wasm::Exports| {
+      match exports.ui.as_ref() {
+         Some(handler) => handler.call_render(accessor, tag, id).await,
+         None => Ok(None),
+      }
    };
    let Some(Some(rendered)) = session.blocking_or_busy(wait, call)? else {
       return Ok(None);
@@ -246,10 +250,12 @@ fn render_one_with(decorator: u64, id: u64, wait: bool) -> Result<Option<Rendere
             icons: piece.icons.into_iter().map(Glyph::from).collect(),
          }
       })
+      // A reaction's piece is found by its place, so an empty one stays.
       .filter(|piece| {
          !piece.text.is_empty()
             || !piece.icons.is_empty()
             || (decoration == Decoration::MessageText && piece.color.is_some())
+            || decoration == Decoration::MessageReactions
       })
       .collect::<Vec<_>>();
    // Answering at all is what hides a toolbar's buttons and grays pictures.
