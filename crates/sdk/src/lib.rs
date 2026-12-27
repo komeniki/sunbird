@@ -66,6 +66,10 @@ names! {
       MessageUpdate = "MESSAGE_UPDATE",
       MessageDelete = "MESSAGE_DELETE",
       MessageDeleteBulk = "MESSAGE_DELETE_BULK",
+      MessageReactionAdd = "MESSAGE_REACTION_ADD",
+      MessageReactionRemove = "MESSAGE_REACTION_REMOVE",
+      MessageReactionRemoveAll = "MESSAGE_REACTION_REMOVE_ALL",
+      MessageReactionRemoveEmoji = "MESSAGE_REACTION_REMOVE_EMOJI",
       GuildCreate = "GUILD_CREATE",
       GuildDelete = "GUILD_DELETE",
       GuildMemberUpdate = "GUILD_MEMBER_UPDATE",
@@ -418,6 +422,11 @@ names! {
       /// for the characters left. Over the limit Discord's own count stays. Hosts from before it
       /// refuse it as `not-found-in-this-build`.
       ComposerCount = "composer-count",
+      /// Draw avatars and text after reaction counts on x86-64 Windows and Linux.
+      ///
+      /// The id identifies the message. Each piece matches a reaction by index and draws the
+      /// icons' URIs as round pictures before its text. Duplicate emoji names are skipped.
+      MessageReactions = "message-reactions",
    }
 }
 
